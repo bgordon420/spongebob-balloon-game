@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>SpongeBob Balloon Pop</title>
+<style>
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    background: #0b1d2a;
+    color: #fff;
+    font-family: "Comic Sans MS", "Trebuchet MS", system-ui, sans-serif;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+  #game {
+    position: relative;
+    width: 800px;
+    height: 500px;
+    background: linear-gradient(to bottom, #7ed7ff 0%, #b9eaff 70%, #f2d27a 70%, #e0b85a 100%);
+    border-radius: 14px;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.5);
+    overflow: hidden;
+    user-select: none;
+    cursor: default;
+  }
+  #hud {
+    position: absolute;
+    top: 8px;
+    left: 12px;
+    right: 12px;
+    display: flex;
+    justify-content: space-between;
+    font-size: 22px;
+    font-weight: bold;
+    text-shadow: 1px 1px 0 #00000066;
+    z-index: 5;
+    pointer-events: none;
+  }
+  .spongebob {
+    position: absolute;
+    font-size: 56px;
+    line-height: 1;
+    transition: transform 0.05s linear;
+    z-index: 3;
+    filter: drop-shadow(0 3px 2px rgba(0,0,0,0.3));
+  }
+  .balloon {
+    position: absolute;
+    font-size: 40px;
+    line-height: 1;
+    z-index: 2;
+    filter: drop-shadow(0 2px 2px rgba(0,0,0,0.25));
+  }
+  .pop {
+    position: absolute;
+    font-size: 48px;
+    line-height: 1;
+    z-index: 4;
+    pointer-events: none;
+    animation: popfx 0.4s ease-out forwards;
+  }
+  @keyframes popfx {
+    0%   { transform: scale(0.6); opacity: 1; }
+    100% { transform: scale(1.8); opacity: 0; }
+  }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    z-index: 10;
+    padding: 20px;
+  }
+  .overlay h1 {
+    font-size: 44px;
+    margin: 0 0 10px;
+    color: #ffd84d;
+    text-shadow: 3px 3px 0 #000;
+  }
+  .overlay p { font-size: 20px; margin: 6px 0; }
+  .overlay button {
+    margin-top: 16px;
+    padding: 12px 28px;
+    font-size: 20px;
+    font-weight: bold;
+    background: #ffd84d;
+    color: #222;
+    border: 3px solid #222;
+    border-radius: 10px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .overlay button:hover { background: #ffe680; }
+  .hidden { display: none !important; }
+  #note {
+    margin-top: 12px;
+    color: #ccc;
+    font-size: 14px;
+    text-align: center;
+  }
+</style>
+</head>
+<body>
+<div>
+  <div id="game">
+    <div id="hud">
+      <div>Score: <span id="score">0</span></div>
+      <div>Time: <span id="time">30</span></div>
+      <div>Best: <span id="best">0</span></div>
+    </div>
+
+    <div id="start" class="overlay">
+      <h1>SpongeBob Balloon Pop!</h1>
+      <p>Use <b>Arrow Keys</b> or <b>WASD</b> to move 🧽</p>
+      <p>Pop as many 🎈 as you can in 30 seconds!</p>
+      <button id="startBtn">Start Game</button>
+    </div>
+
+    <div id="gameover" class="overlay hidden">
+      <h1>Time's Up!</h1>
+      <p>You popped <span id="finalScore">0</span> balloons.</p>
+      <p>Best: <span id="finalBest">0</span></p>
+      <button id="againBtn">Play Again</button>
+    </div>
+  </div>
+  <div id="note">Tip: focus the game window, then mash arrow keys.</div>
+</div>
+
+<script>
+(() => {
+  const GAME_DURATION = 30;
+  const SPAWN_MS = 600;
+  const BALLOON_SPEED_MIN = 60;   // px/sec
+  const BALLOON_SPEED_MAX = 160;
+  const SPONGEBOB_SPEED = 320;    // px/sec
+
+  const game = document.getElementById('game');
+  const scoreEl = document.getElementById('score');
+  const timeEl = document.getElementById('time');
+  const bestEl = document.getElementById('best');
+  const startOverlay = document.getElementById('start');
+  const overOverlay = document.getElementById('gameover');
+  const finalScoreEl = document.getElementById('finalScore');
+  const finalBestEl = document.getElementById('finalBest');
+  const startBtn = document.getElementById('startBtn');
+  const againBtn = document.getElementById('againBtn');
+
+  const W = 800, H = 500;
+  const SB_SIZE = 56;
+  const BL_W = 32, BL_H = 40;
+
+  let sb = { x: W/2 - SB_SIZE/2, y: H - SB_SIZE - 10, el: null };
+  let balloons = [];
+  let keys = new Set();
+  let score = 0;
+  let timeLeft = GAME_DURATION;
+  let running = false;
+  let lastTs = 0;
+  let spawnAccum = 0;
+  let timerInterval = null;
+
+  let best = parseInt(localStorage.getItem('sbpop_best') || '0', 10);
+  bestEl.textContent = best;
+
+  function createSpongebob() {
+    const el = document.createElement('div');
+    el.className = 'spongebob';
+    el.textContent = '🧽';
+    game.appendChild(el);
+    sb.el = el;
+    updateSpongebobPos();
+  }
+
+  function updateSpongebobPos() {
+    sb.el.style.left = sb.x + 'px';
+    sb.el.style.top = sb.y + 'px';
+  }
+
+  function spawnBalloon() {
+    const el = document.createElement('div');
+    el.className = 'balloon';
+    el.textContent = '🎈';
+    el.style.filter = `hue-rotate(${Math.floor(Math.random()*360)}deg) drop-shadow(0 2px 2px rgba(0,0,0,0.25))`;
+    const x = Math.random() * (W - BL_W);
+    const y = H + 10;
+    el.style.left = x + 'px';
+    el.style.top = y + 'px';
+    game.appendChild(el);
+    balloons.push({
+      el, x, y,
+      vy: -(BALLOON_SPEED_MIN + Math.random() * (BALLOON_SPEED_MAX - BALLOON_SPEED_MIN))
+    });
+  }
+
+  function popBalloon(b, i) {
+    const fx = document.createElement('div');
+    fx.className = 'pop';
+    fx.textContent = '💥';
+    fx.style.left = b.x + 'px';
+    fx.style.top = b.y + 'px';
+    game.appendChild(fx);
+    setTimeout(() => fx.remove(), 420);
+    b.el.remove();
+    balloons.splice(i, 1);
+    score++;
+    scoreEl.textContent = score;
+  }
+
+  function collides(b) {
+    return (
+      sb.x < b.x + BL_W &&
+      sb.x + SB_SIZE > b.x &&
+      sb.y < b.y + BL_H &&
+      sb.y + SB_SIZE > b.y
+    );
+  }
+
+  function tick(ts) {
+    if (!running) return;
+    if (!lastTs) lastTs = ts;
+    const dt = Math.min(0.05, (ts - lastTs) / 1000);
+    lastTs = ts;
+
+    // Movement
+    let dx = 0, dy = 0;
+    if (keys.has('ArrowLeft') || keys.has('a') || keys.has('A')) dx -= 1;
+    if (keys.has('ArrowRight') || keys.has('d') || keys.has('D')) dx += 1;
+    if (keys.has('ArrowUp') || keys.has('w') || keys.has('W')) dy -= 1;
+    if (keys.has('ArrowDown') || keys.has('s') || keys.has('S')) dy += 1;
+    if (dx || dy) {
+      const len = Math.hypot(dx, dy);
+      sb.x += (dx / len) * SPONGEBOB_SPEED * dt;
+      sb.y += (dy / len) * SPONGEBOB_SPEED * dt;
+      sb.x = Math.max(0, Math.min(W - SB_SIZE, sb.x));
+      sb.y = Math.max(0, Math.min(H - SB_SIZE, sb.y));
+      updateSpongebobPos();
+    }
+
+    // Spawn
+    spawnAccum += dt * 1000;
+    while (spawnAccum >= SPAWN_MS) {
+      spawnAccum -= SPAWN_MS;
+      spawnBalloon();
+    }
+
+    // Balloons
+    for (let i = balloons.length - 1; i >= 0; i--) {
+      const b = balloons[i];
+      b.y += b.vy * dt;
+      if (b.y + BL_H < 0) {
+        b.el.remove();
+        balloons.splice(i, 1);
+        continue;
+      }
+      b.el.style.top = b.y + 'px';
+      if (collides(b)) {
+        popBalloon(b, i);
+      }
+    }
+
+    requestAnimationFrame(tick);
+  }
+
+  function startGame() {
+    // Reset
+    balloons.forEach(b => b.el.remove());
+    balloons = [];
+    document.querySelectorAll('.pop').forEach(e => e.remove());
+    score = 0;
+    timeLeft = GAME_DURATION;
+    scoreEl.textContent = '0';
+    timeEl.textContent = GAME_DURATION;
+    sb.x = W/2 - SB_SIZE/2;
+    sb.y = H - SB_SIZE - 10;
+    if (!sb.el) createSpongebob(); else updateSpongebobPos();
+
+    startOverlay.classList.add('hidden');
+    overOverlay.classList.add('hidden');
+
+    running = true;
+    lastTs = 0;
+    spawnAccum = 0;
+    requestAnimationFrame(tick);
+
+    clearInterval(timerInterval);
+    timerInterval = setInterval(() => {
+      timeLeft--;
+      timeEl.textContent = timeLeft;
+      if (timeLeft <= 0) endGame();
+    }, 1000);
+  }
+
+  function endGame() {
+    running = false;
+    clearInterval(timerInterval);
+    balloons.forEach(b => b.el.remove());
+    balloons = [];
+    if (score > best) {
+      best = score;
+      localStorage.setItem('sbpop_best', String(best));
+    }
+    bestEl.textContent = best;
+    finalScoreEl.textContent = score;
+    finalBestEl.textContent = best;
+    overOverlay.classList.remove('hidden');
+  }
+
+  // Input
+  window.addEventListener('keydown', (e) => {
+    if (['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(e.key)) {
+      e.preventDefault();
+    }
+    keys.add(e.key);
+  });
+  window.addEventListener('keyup', (e) => keys.delete(e.key));
+
+  startBtn.addEventListener('click', startGame);
+  againBtn.addEventListener('click', startGame);
+})();
+</script>
+</body>
+</html>
